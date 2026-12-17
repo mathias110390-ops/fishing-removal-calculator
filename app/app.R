@@ -1,5 +1,7 @@
 library(shiny)
 
+source("simulacion.R", local = TRUE)
+
 # MATRIZ EMPÍRICA CALIBRADA - Zona Central
 # Base: consolidado oct-2024 a oct-2026 (registros depurados por especie).
 # IMPORTANTE: la talla (LJFL / FL) se midió en el ejemplar completo, pero el peso:
@@ -70,7 +72,7 @@ ui <- fluidPage(
                                "Eviscerado con agallas/cabeza (GWT)"      = "GWT",
                                "Sin cabeza y sin vísceras (Tronco / DWT)" = "DWT")),
       hr(),
-      actionButton("calcular", "Ejecutar Estimación", class = "btn-primary"),
+      actionButton("calcular", "Calcular", class = "btn-primary"),
       hr(),
       h4("3. Talla a partir del Peso Individual"),
       numericInput("peso_individual", "Peso de un ejemplar (kg):",
@@ -78,14 +80,16 @@ ui <- fluidPage(
       actionButton("calcular_talla", "Estimar Talla", class = "btn-primary")
     ),
     mainPanel(
-      h3("Dictamen Técnico Oficial"),
+      h3("Estimación de remoción"),
       verbatimTextOutput("resultados"),
       hr(),
       h4("Diagnóstico de Incertidumbre y Calibración Regional"),
       verbatimTextOutput("diagnostico_local"),
       hr(),
       h4("Talla Estimada del Ejemplar"),
-      verbatimTextOutput("talla")
+      verbatimTextOutput("talla"),
+      hr(),
+      p(em("Herramienta de estimación de uso técnico. No es un producto oficial de ninguna institución."))
     )
   )
 )
@@ -109,9 +113,7 @@ server <- function(input, output, session) {
     # así que numerador y denominador quedan en la misma escala.
     biomasa_viva <- input$kilos_totales * factor_conv
 
-    n_estimado     <- biomasa_viva / sp$peso_medio
-    n_min_cardumen <- biomasa_viva / sp$p90
-    n_max_cardumen <- biomasa_viva / sp$p10
+    n_estimado <- biomasa_viva / sp$peso_medio
 
     # IC 95% de la media: solo incertidumbre del peso medio estimado
     ic_inf_pob <- sp$peso_medio - 1.96 * sp$se_peso
@@ -119,24 +121,21 @@ server <- function(input, output, session) {
     n_pob_min  <- biomasa_viva / ic_sup_pob
     n_pob_max  <- biomasa_viva / ic_inf_pob
 
-    # Intervalo 95% para ESTE desembarque: añade la variación de peso entre
-    # los ejemplares capturados. Aproximación: Var(N) ~ N * (DE/media)^2
-    cv_ind   <- sp$de_peso / sp$peso_medio
-    se_n     <- sqrt(n_estimado * cv_ind^2 + (n_estimado * sp$se_peso / sp$peso_medio)^2)
-    n_des_min <- max(0, n_estimado - 1.96 * se_n)
-    n_des_max <- n_estimado + 1.96 * se_n
+    # Rangos para ESTE desembarque: combinan la variación de peso entre los
+    # ejemplares capturados y la incertidumbre del peso medio calibrado.
+    # Desembarques chicos: simulación; grandes: aproximación normal (simulacion.R).
+    sim <- simular_remocion(biomasa_viva, sp$peso_medio, sp$se_peso, sp$p10, sp$p90)
 
     list(
       especie   = input$especie,
       estado    = input$estado,
       kilos     = input$kilos_totales,
-      n         = round(n_estimado),
-      n_min_c   = floor(n_min_cardumen),
-      n_max_c   = ceiling(n_max_cardumen),
+      n         = sim$n_central,
+      r80       = sim$r80,
+      r95       = sim$r95,
+      metodo    = sim$metodo,
       n_pob_min = floor(n_pob_min),
       n_pob_max = ceiling(n_pob_max),
-      n_des_min = floor(n_des_min),
-      n_des_max = ceiling(n_des_max),
       p_medio   = sp$peso_medio,
       p10       = sp$p10,
       p50       = sp$p50,
@@ -158,15 +157,10 @@ server <- function(input, output, session) {
     cat("=========================================================\n")
     cat(sprintf("  NÚMERO ESTIMADO DE INDIVIDUOS:       %d peces\n", res$n))
     cat("=========================================================\n")
-    cat(sprintf("Intervalo 95%% para este desembarque:  %d a %d peces\n",
-                res$n_des_min, res$n_des_max))
-    cat("Rango Biológico del Cardumen (Intervalo P10 - P90):\n")
-    cat(sprintf("Entre %d y %d individuos (según predominio de tallas)\n",
-                res$n_min_c, res$n_max_c))
-    if (res$n < 30) {
-      cat("\nNOTA: con pocos ejemplares, el número real puede variar bastante\n")
-      cat("según el tamaño de los peces de este desembarque en particular.\n")
-    }
+    cat(sprintf("Rango probable (80%%):                 %d a %d peces\n",
+                res$r80[1], res$r80[2]))
+    cat(sprintf("Rango amplio (95%%):                   %d a %d peces\n",
+                res$r95[1], res$r95[2]))
   })
 
   output$diagnostico_local <- renderPrint({
@@ -181,8 +175,9 @@ server <- function(input, output, session) {
     cat(sprintf("Error Estándar (SE):                  ±%.3f kg\n", res$se))
     cat(sprintf("IC 95%% de la Media Poblacional:       [%.2f kg - %.2f kg]\n", res$ic_inf, res$ic_sup))
     cat(sprintf("Remoción esperada bajo IC 95%%:        %d a %d peces\n", res$n_pob_min, res$n_pob_max))
-    cat("(Este intervalo solo refleja la precisión del peso medio; el\n")
-    cat(" intervalo para el desembarque concreto está en el dictamen.)\n")
+    cat("(Este intervalo solo refleja la precisión del peso medio. Los rangos\n")
+    cat(" de arriba suman la variación de tallas entre peces del desembarque.)\n")
+    cat(sprintf("Método de los rangos:                 %s\n", res$metodo))
   })
 
   # --- Talla a partir del peso individual ---
