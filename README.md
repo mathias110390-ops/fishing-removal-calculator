@@ -80,3 +80,7 @@ David Alexander Gómez Segredo – Fisheries data analyst, Venezuela.
 Contact: mathias110390@gmail.com
 
 This is a personal technical tool, not an official product of any institution.
+
+## License
+
+Code released under the MIT License (see LICENSE).
